@@ -1,5 +1,7 @@
-# 项目文档
+# 项目文档（schema.sql 是数据库结构快照，需要随代码一起提交）
 docs/
+!docs/
+!docs/schema.sql
 
 # 操作系统
 .DS_Store

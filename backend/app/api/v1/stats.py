@@ -22,7 +22,11 @@ AdminUser = Annotated[User, Depends(get_admin_user)]
 
 @router.post("/visit", response_model=VisitAccepted)
 async def record_visit(body: VisitRequest, request: Request, session: SessionDep) -> VisitAccepted:
-    """匿名访问心跳：前端每个浏览器标签页首次打开时上报一次，不记录 IP。"""
+    """匿名访问心跳：前端每个浏览器标签页首次打开时上报一次。
+
+    body: visitor_id 为浏览器本地生成的 8~64 位匿名标识，不记录 IP。
+    若请求带有效 Bearer token，会同时关联 user_id；解不出则按匿名处理。
+    副作用：写 usage_events(type=visit)。422：visitor_id 格式非法"""
     user_id: uuid.UUID | None = None
     authorization = request.headers.get("authorization", "")
     if authorization.lower().startswith("bearer "):
@@ -44,7 +48,11 @@ async def usage_summary(
     session: SessionDep,
     days: Annotated[int, Query(ge=1, le=90)] = 30,
 ) -> UsageSummary:
-    """管理员页数据：累计访问、独立访客、注册/活跃用户、生成/导出次数与每日趋势。"""
+    """管理员访问统计汇总（只读）。
+
+    query: days=1~90，默认 30。返回访问次数、独立访客、注册/活跃用户、
+    大纲/页面生成次数、导出次数，以及按天趋势和最近 10 条事件。
+    403：非管理员；401：未登录；422：days 越界"""
     type_rows = (
         await session.execute(select(UsageEvent.type, func.count()).group_by(UsageEvent.type))
     ).all()
@@ -88,8 +96,7 @@ async def usage_summary(
             DailyUsage(
                 date=day.isoformat(),
                 visits=bucket.get("visit", 0),
-                generations=bucket.get("outline_generate", 0)
-                + bucket.get("deck_generate", 0),
+                generations=bucket.get("outline_generate", 0) + bucket.get("deck_generate", 0),
                 exports=bucket.get("export", 0),
             )
         )

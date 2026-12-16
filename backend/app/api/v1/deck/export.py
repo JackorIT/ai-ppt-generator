@@ -23,20 +23,27 @@ router = APIRouter(prefix="/projects/{project_id}/deck", tags=["deck"])
 
 @router.get("", response_model=DeckPublic)
 async def get_deck(project: OwnedProject, session: SessionDep) -> DeckPublic:
+    """获取整份 deck（状态、总数、ready/failed 数量与全部页面）。只读"""
     slides = await load_slides(session, project.id)
     return to_deck_public(project, slides)
 
 
 @router.get("/quality", response_model=ExportCheckReport)
 async def get_deck_quality(project: OwnedProject, session: SessionDep) -> ExportCheckReport:
-    """导出前质量报告：分级 issues 与是否允许导出。检查逻辑见 build_quality_report。"""
+    """返回导出前质量检查报告：分级 issues（error/warning）与是否允许导出。
+
+    error 会阻断导出，warning 只提醒用户核对。只读"""
     slides = await load_slides(session, project.id)
     return build_quality_report(project, slides)
 
 
 @router.get("/export")
 async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingResponse:
-    """同步导出项目 PPTX：检查 → 渲染 → 回读验证 → 返回文件流。"""
+    """同步导出 PPTX：检查 → 渲染 → 回读验证 → 返回文件流。
+
+    页面需全部 ready 且质量检查通过，PPTX 在内存中生成、不落盘。
+    副作用：仅在导出成功后写 usage_events(type=export) 并 commit。
+    409：页面未生成完或检查未通过（body 附报告）；422：回读验证未通过；500：渲染异常"""
     slides = await load_slides(session, project.id)
     if not slides or any(slide.status != "ready" for slide in slides):
         raise HTTPException(

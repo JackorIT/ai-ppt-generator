@@ -42,6 +42,7 @@ layouts_router = APIRouter(prefix=_PREFIX, tags=["deck"])
 
 def _apply_flex_tree(slide: Slide, layout_tree: FlexContainer) -> None:
     # 用户显式调过的版面不再按标题上限回钳，否则拖出来的高度会被改回去
+    """校验布局树叶子与内容块一一对应，normalize 后写入页面（400 表示结构非法）"""
     tree = normalize(layout_tree, clamp_title_grow=False)
     leaf_ids = set(iter_leaf_block_ids(tree))
     block_ids = {str(block.get("id")) for block in slide.blocks}
@@ -75,6 +76,10 @@ async def update_flex_layout(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
+    """整体替换 flex 布局树（拖动分隔线、调整容器尺寸后的保存）。
+
+    body: revision + layout_tree。副作用：写 layout_tree，重算 issues，revision+1。
+    400：树结构非法；409：生成中或版本冲突；404：页面不存在"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)
@@ -93,7 +98,10 @@ async def update_flex_state(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
-    """原子写回 blocks + layout_tree，供撤销/重做恢复整页结构。"""
+    """原子写回整页的 blocks + layout_tree，供前端撤销/重做使用。
+
+    body: revision、blocks（不能为空）、layout_tree。
+    副作用：两处一起写，重算 issues 并 revision+1，避免中间状态被别的请求读到"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)
@@ -121,6 +129,10 @@ async def propose_relayout(
     project: OwnedProject,
     session: SessionDep,
 ) -> RelayoutProposalPublic:
+    """让 AI 提出 2 个重排版候选，加上规则生成的第 3 个候选，共 3 个。
+
+    同步调用 LLM，只返回候选、不写库；模型输出非法时降级为空候选而不是报错。
+    503：LLM 未配置；409：非 flex 模式或版本冲突"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)
@@ -167,6 +179,9 @@ async def apply_relayout(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
+    """应用选中的 AI 重排版方案。
+
+    body: revision + layout_tree。副作用：写树、重算 issues、revision+1"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)
@@ -185,6 +200,11 @@ async def unlock_flex(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
+    """把 fixed 槽位布局页转换成可自由拖拽的 flex 布局页。
+
+    从真实槽位矩形构建布局树，不做标题回钳以免解锁瞬间页面大变样。
+    副作用：layout_mode=flex、写 layout_tree、revision+1。
+    409：已经是 flex；400：无法从当前槽位生成合法布局树"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)
@@ -217,6 +237,7 @@ async def list_slide_layouts(
     project: OwnedProject,
     session: SessionDep,
 ) -> list[LayoutCandidatePublic]:
+    """列出该页可用的布局候选及兼容性说明（只读，含当前布局标记）"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     return [
@@ -239,6 +260,11 @@ async def switch_slide_layout(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
+    """切换页面采用的布局预设。
+
+    body: layout_id + revision。只改每个内容块的 slot_id 和 slide.layout_id，
+    不改块内容，也不清除 locked 标记；经 _commit_slide_edit 重算 issues，revision+1。
+    404：布局不存在；409：布局与页面不兼容或版本冲突"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)

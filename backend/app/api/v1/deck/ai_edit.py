@@ -52,6 +52,11 @@ async def propose_slide_ai_edit(
     project: OwnedProject,
     session: SessionDep,
 ) -> AiEditProposalPublic:
+    """让 AI 根据自然语言指令提出单页修改方案，只返回提案、不落库。
+
+    body: instruction（1~500 字）、revision、history（最近 5 次操作记录）。
+    同步调用 LangGraph 工作流；无 revision 变更、无数据库写入。
+    503：LLM 未配置；422：模型输出结构非法；409：生成中或版本冲突；404：页面不存在"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)
@@ -140,6 +145,13 @@ async def apply_slide_ai_edit(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
+    """应用一条 AI 修改提案（ replace/add/delete/change_type）。
+
+    body: op（操作类型）、side=after 应用 / before 撤销、block_id、after_block_id、
+    replace（替换内容）、block（原始块，用于撤销）。
+    副作用：写 blocks，flex 模式同时写 layout_tree，
+    经 _commit_slide_edit 重算 issues 且 revision+1。
+    422：缺少内容/非 flex 下增删/结构非法；409/404 同其他编辑接口"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)
@@ -165,10 +177,12 @@ async def apply_slide_ai_edit(
 
 
 def _has_block(blocks, block_id: str) -> bool:
+    """判断给定块 ID 是否存在于当前页面的内容块中。"""
     return any(block.id == block_id for block in blocks)
 
 
 def _apply_one(body: AiEditApplyRequest, blocks, tree):
+    """应用或撤销一条 AI 编辑提案：按 op 与 side 对 blocks/布局树做幂等变换。"""
     if body.op == "replace":
         if body.replace is None:
             raise EditStructureError("缺少替换内容")

@@ -24,10 +24,12 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 def _normalize_email(email: str) -> str:
     # 统一小写并去空白，避免同一邮箱因大小写不同被重复注册
+    """统一邮箱大小写并去掉首尾空格，避免同一邮箱被重复注册。"""
     return email.strip().lower()
 
 
 def _token_response(user: User) -> TokenResponse:
+    """把用户对象组装成登录/注册响应：签发 JWT 并附用户信息（含管理员标记）。"""
     return TokenResponse(
         access_token=create_access_token(str(user.id)),
         token_type="bearer",
@@ -41,6 +43,11 @@ def _token_response(user: User) -> TokenResponse:
     status_code=status.HTTP_201_CREATED,
 )
 async def register(body: RegisterRequest, session: SessionDep) -> TokenResponse:
+    """注册账号并直接签发 JWT，注册成功即处于登录态。
+
+    body: email（自动去空格转小写）、password（8~128 位）。
+    副作用：写 users 表，密码只存 Argon2 哈希。
+    409：邮箱已存在（先查后插，并用唯一约束兜底并发插入）。公开接口"""
     email = _normalize_email(str(body.email))
 
     existing = await session.execute(select(User).where(User.email == email))
@@ -68,6 +75,10 @@ async def register(body: RegisterRequest, session: SessionDep) -> TokenResponse:
 
 @router.post("/login", response_model=TokenResponse)
 async def login(body: LoginRequest, session: SessionDep) -> TokenResponse:
+    """邮箱密码登录，成功返回 access_token 与用户信息。
+
+    用户不存在时也会对固定假哈希执行一次校验，消除时序侧信道；
+    不写库。401：邮箱或密码错误。公开接口"""
     email = _normalize_email(str(body.email))
     result = await session.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
@@ -85,4 +96,8 @@ async def login(body: LoginRequest, session: SessionDep) -> TokenResponse:
 
 @router.get("/me", response_model=UserPublic)
 async def me(current_user: CurrentUser) -> User:
+    """返回当前登录用户的信息（含 is_admin 管理员标记）。
+
+    身份来自 Authorization: Bearer <JWT>，由 get_current_user 解析。
+    401：未携带 token、token 无效或用户已被删除。只读"""
     return current_user

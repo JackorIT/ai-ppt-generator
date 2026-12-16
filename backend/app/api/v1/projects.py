@@ -37,6 +37,7 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 def _ensure_known_theme(theme_id: str | None) -> None:
+    """校验主题预设 ID 是否存在于 shared/themes，否则 422。"""
     if theme_id is not None and theme_id not in load_themes():
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -46,6 +47,7 @@ def _ensure_known_theme(theme_id: str | None) -> None:
 
 def _ensure_outline_unlocked(project: Project) -> None:
     # 已确认大纲对应一组确定的输入与参数；允许它们静默变化会让确认失去意义。
+    """大纲已确认时禁止再改输入材料或生成参数，否则 409。"""
     if project.outline is not None and project.outline.status == "confirmed":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -58,11 +60,9 @@ async def get_owned_project(
     session: SessionDep,
     current_user: CurrentUser,
 ) -> Project:
-    """按用户隔离取项目。
+    """按 project_id + 当前用户查询项目，作为所有项目子接口的统一入口。
 
-    别人的项目一律返回 404 而非 403，否则响应码本身就泄露了
-    "该 id 存在" 这一信息。
-    """
+    项目不存在或不属于当前用户时统一抛 404，不泄露他人项目是否存在"""
     result = await session.execute(
         select(Project).where(Project.id == project_id, Project.user_id == current_user.id)
     )
@@ -79,6 +79,12 @@ OwnedProject = Annotated[Project, Depends(get_owned_project)]
 async def create_project(
     body: ProjectCreate, session: SessionDep, current_user: CurrentUser
 ) -> Project:
+    """创建一个 PPT 项目并绑定到当前用户。
+
+    body: page_count(5~20)、tone(语气)、theme_id(主题预设)、
+    layout_mode(fixed 槽位/flex 布局树)、content_density(文字量) 等。
+    副作用：写 projects 表，user_id 取当前登录用户。
+    422：theme_id 不在预设列表中。返回 201 与项目详情"""
     _ensure_known_theme(body.theme_id)
 
     project = Project(user_id=current_user.id, **body.model_dump())
@@ -90,6 +96,9 @@ async def create_project(
 
 @router.get("", response_model=list[ProjectPublic])
 async def list_projects(session: SessionDep, current_user: CurrentUser) -> list[Project]:
+    """列出当前用户的全部项目，按 updated_at 倒序。
+
+    只查 Project.user_id == 当前用户.id，其他用户的项目不会出现"""
     result = await session.execute(
         select(Project)
         .where(Project.user_id == current_user.id)
@@ -100,6 +109,9 @@ async def list_projects(session: SessionDep, current_user: CurrentUser) -> list[
 
 @router.get("/{project_id}", response_model=ProjectDetail)
 async def get_project(project: OwnedProject) -> Project:
+    """获取项目详情（含输入材料 sources 列表）。
+
+    404：项目不存在或不属于当前用户（由 OwnedProject 保证用户隔离）"""
     return project
 
 
@@ -107,6 +119,10 @@ async def get_project(project: OwnedProject) -> Project:
 async def update_project(
     body: ProjectUpdate, project: OwnedProject, session: SessionDep
 ) -> Project:
+    """部分更新项目字段（标题、页数、语气、受众等）。
+
+    副作用：写 projects；theme_id 变化时清空 theme_overrides，避免旧主题覆盖残留。
+    409：大纲已确认，此时修改生成参数会让确认结果失效；422：未知主题"""
     _ensure_outline_unlocked(project)
     _ensure_known_theme(body.theme_id)
 
@@ -125,7 +141,12 @@ async def update_project(
 async def update_project_theme(
     body: ProjectThemeUpdate, project: OwnedProject, session: SessionDep
 ) -> Project:
-    """更新主题预设或细粒度覆盖；大纲确认后仍可用。"""
+    """修改主题预设或细粒度主题覆盖（字体、配色等）。
+
+    与 update_project 不同，大纲确认后仍可换主题。
+    body: theme_id 可选；overrides 中字体必须来自系统白名单。
+    副作用：写 projects 的主题字段，并对所有已完成的页面重算质量检查（slides.issues）。
+    422：未传字段、未知主题或字体不在白名单"""
     fields = body.model_fields_set
     if not fields:
         raise HTTPException(
@@ -163,6 +184,9 @@ async def update_project_theme(
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_project(project: OwnedProject, session: SessionDep) -> None:
+    """删除项目及其全部关联数据（材料、大纲、页面由数据库级联删除）。
+
+    注意：不会删除对象存储中的原始文档/图片文件。返回 204"""
     await session.delete(project)
     await session.commit()
 
@@ -175,6 +199,11 @@ async def remove_project(project: OwnedProject, session: SessionDep) -> None:
 async def create_text_source(
     body: TextSourceCreate, project: OwnedProject, session: SessionDep
 ) -> ProjectSource:
+    """为项目添加一份文本输入材料。
+
+    body: kind=topic 时整段内容作为一个 section；kind=text 时按纯文本解析切分。
+    副作用：写 project_sources（sections、warnings、char_count）。
+    409：大纲已确认，此时不能再改变输入材料。返回 201"""
     _ensure_outline_unlocked(project)
     return await add_text_source(session, project, body)
 
@@ -189,6 +218,11 @@ async def upload_source(
     session: SessionDep,
     file: Annotated[UploadFile, File()],
 ) -> ProjectSource:
+    """上传文档作为项目输入材料（multipart/form-data）。
+
+    file 为 PDF/Word/Markdown/TXT 等；副作用：文件写入 uploads/{user_id}/{project_id}/ 下，
+    并写 project_sources（storage_key、size_bytes、解析出的小节等）。
+    409：大纲已确认；422：文件类型不支持或超过大小上限。返回 201"""
     _ensure_outline_unlocked(project)
     data = await file.read()
     try:
@@ -206,6 +240,10 @@ async def upload_source(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def remove_source(source_id: uuid.UUID, project: OwnedProject, session: SessionDep) -> None:
+    """删除一份输入材料及其对应的存储文件。
+
+    先按 storage_key 删除文件，再删 project_sources 行。
+    409：大纲已确认；404：材料不存在或不属于该项目。返回 204"""
     _ensure_outline_unlocked(project)
     result = await session.execute(
         select(ProjectSource).where(

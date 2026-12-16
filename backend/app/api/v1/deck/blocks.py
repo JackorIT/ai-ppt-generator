@@ -48,6 +48,12 @@ async def replace_slide_image(
     file: Annotated[UploadFile, File()],
     revision: Annotated[int, Form()],
 ) -> Slide:
+    """替换图片块：上传新图并更新块 URL，同时锁定该块防止 AI 覆盖。
+
+    multipart: file 为新图片文件；form: revision 为乐观锁版本。
+    副作用：图片写入 media/{user_id}/{project_id}/，块字段改为 source=upload、credit=None、
+    locked=True，revision+1；旧图片文件不删除，也不重算质量检查。
+    404：页面或图片块不存在；409：生成中或版本冲突；422：图片校验失败"""
     slides = await load_slides(session, project.id)
     slide = next((item for item in slides if item.id == slide_id), None)
     if slide is None:
@@ -112,6 +118,11 @@ async def update_slide_block(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
+    """按块类型编辑内容块（文本/要点/KPI/图表/卡片/提示/表格）。
+
+    body 按 type 判别字段，另带 revision。副作用：更新对应字段并置 locked=True（锁定人工修改），
+    经 _commit_slide_edit 重算 issues 且 revision+1。
+    404：块不存在；409：生成中或版本冲突；422：块类型不匹配"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     target = next((block for block in slide.blocks if block.get("id") == block_id), None)
@@ -166,7 +177,10 @@ async def update_slide_block_style(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
-    """更新元素级样式覆盖。不置 locked：改颜色不该挡住 AI 改写文字。"""
+    """只调整块的样式（颜色、字号等），不改内容也不锁定块。
+
+    body: style=null 表示清除全部样式微调；chart 类型不支持改样式（422）。
+    副作用经 _commit_slide_edit：重算 issues，revision+1"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     target = next((block for block in slide.blocks if block.get("id") == block_id), None)
@@ -202,6 +216,11 @@ async def create_slide_block(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
+    """在 flex 布局树的指定容器中新增一个内容块。
+
+    body: revision、type（块类型）、parent_id（目标容器）、index（插入位置）。
+    副作用：布局树 insert_leaf + normalize，blocks 追加默认块，revision+1。
+    409：非 flex 模式/生成中/版本冲突；404：页面或目标容器不存在"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)
@@ -235,6 +254,10 @@ async def delete_slide_block(
     project: OwnedProject,
     session: SessionDep,
 ) -> SlidePublic:
+    """删除一个内容块，并同步清理 flex 布局树中的叶子与空容器。
+
+    DELETE 请求带 body: revision。不删除该块引用的媒体文件。
+    400：至少保留一个内容块；404：块不存在；409：非 flex/生成中/版本冲突"""
     slides = await load_slides(session, project.id)
     slide = _find_slide(slides, slide_id)
     _ensure_editable(slide, body.revision)

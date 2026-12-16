@@ -19,17 +19,21 @@ def list_layouts() -> list[Layout]:
 
     前端本可直接读 shared/ 下的同一批文件，这个接口的作用是让两端
     在运行时校验读到的是同一份数据，也让 OpenAPI 里带上布局的类型定义。
-    """
+  """
     return list(load_layouts().values())
 
 
 @router.get("/themes", response_model=list[Theme])
 def list_themes() -> list[Theme]:
+    """下发布局主题预设列表（读取 shared/themes 下的 JSON）。公开只读"""
     return list(load_themes().values())
 
 
 @router.get("/sample-deck", response_model=Deck)
 def get_sample_deck(theme_id: str | None = Query(default=None)) -> Deck:
+    """返回内置示例 deck，用于主题预览。
+
+    query: theme_id 可选，只替换主题不改内容。404：主题不存在。公开只读"""
     deck = load_sample_deck()
     if theme_id is None:
         return deck
@@ -45,11 +49,15 @@ def get_sample_deck(theme_id: str | None = Query(default=None)) -> Deck:
 
 @router.get("/sample-deck/issues", response_model=list[StructureIssue])
 def get_sample_deck_issues() -> list[StructureIssue]:
+    """返回示例 deck 的结构质量告警（error/warning 列表）。公开只读"""
     return validate_deck(load_sample_deck())
 
 
 @router.get("/sample-deck/pptx")
 def export_sample_deck(theme_id: str | None = Query(default=None)) -> StreamingResponse:
+    """同步渲染示例 PPTX 文件流，用于主题预览下载。
+
+    query: theme_id 可选；404：主题未知。文件名用 RFC5987 编码，避免中文乱码"""
     deck = load_sample_deck()
     if theme_id is not None and theme_id not in load_themes():
         raise HTTPException(

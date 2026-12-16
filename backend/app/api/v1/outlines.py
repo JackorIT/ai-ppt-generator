@@ -30,12 +30,14 @@ QueueDep = Annotated[ArqRedis, Depends(get_queue)]
 
 
 def _outline_or_404(project: Project) -> ProjectOutline:
+    """取项目大纲；还没有大纲记录时返回 404"""
     if project.outline is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="尚未生成大纲")
     return project.outline
 
 
 def _ensure_revision(outline: ProjectOutline, revision: int) -> None:
+    """校验乐观锁版本号，不一致返回 409，避免覆盖其他标签页的修改"""
     if outline.revision != revision:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -44,12 +46,14 @@ def _ensure_revision(outline: ProjectOutline, revision: int) -> None:
 
 
 def _ensure_draft(outline: ProjectOutline) -> None:
+    """确保大纲处于可编辑草稿态；confirmed/generating/failed 均返回 409"""
     if outline.status != "draft":
         detail = "请先取消确认" if outline.status == "confirmed" else "当前大纲不可编辑"
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
 
 
 def _validate_pages(project: Project, pages: list) -> None:
+    """校验提交的大纲：布局 ID 必须存在，页数必须等于项目设定的页数"""
     valid_layouts = load_layouts()
     invalid = sorted({page.layout_id for page in pages if page.layout_id not in valid_layouts})
     if invalid:
@@ -66,6 +70,9 @@ def _validate_pages(project: Project, pages: list) -> None:
 
 @router.get("", response_model=OutlinePublic)
 async def get_outline(project: OwnedProject) -> ProjectOutline:
+    """获取项目大纲（标题、页面目标、要点、布局等 JSON 结构）。
+
+    404：尚未生成大纲；返回数据包含 revision，供后续编辑做乐观锁校验"""
     return _outline_or_404(project)
 
 
@@ -79,6 +86,13 @@ async def generate_outline(
     session: SessionDep,
     queue: QueueDep,
 ) -> OutlineGenerateAccepted:
+    """生成大纲：落库任务状态 → 写统计事件 → 投递 ARQ 队列 → SSE 推送进度。
+
+    请求成功后立即返回 202，实际生成由 Worker 异步完成，前端通过 /outline/events 接收进度。
+    body 无；要求项目至少有一份 char_count > 0 的输入材料。
+    副作用：upsert project_outlines（status=generating、job_id），写 usage_events，
+    入队 ARQ 任务 generate_outline。
+    409：大纲已确认、正在生成或任务已存在；422：没有可用材料；503：Redis 队列不可用"""
     if not project.sources or not any(source.char_count > 0 for source in project.sources):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -138,6 +152,11 @@ async def update_outline(
     project: OwnedProject,
     session: SessionDep,
 ) -> ProjectOutline:
+    """保存用户编辑后的大纲，带 revision 乐观锁。
+
+    body: revision（当前版本）+ pages（1~20 页，每页含标题/要点/布局）。
+    副作用：整份替换 project_outlines.pages，revision+1。
+    404：尚无大纲；409：非草稿态或版本冲突；422：布局未知或页数不符"""
     outline = _outline_or_404(project)
     _ensure_draft(outline)
     _ensure_revision(outline, body.revision)
@@ -156,6 +175,11 @@ async def confirm_outline(
     project: OwnedProject,
     session: SessionDep,
 ) -> ProjectOutline:
+    """确认大纲，锁定输入材料与生成参数，进入可生成页面的状态。
+
+    body: revision（乐观锁）。确认前会校验输入签名，材料变化后不允许直接确认。
+    副作用：project_outlines.status=confirmed、revision+1，project.status=outline_ready。
+    409：非草稿态、版本冲突或输入材料已变化"""
     outline = _outline_or_404(project)
     _ensure_draft(outline)
     _ensure_revision(outline, body.revision)
@@ -184,6 +208,10 @@ async def unconfirm_outline(
     project: OwnedProject,
     session: SessionDep,
 ) -> ProjectOutline:
+    """取消确认，把大纲退回可编辑草稿态。
+
+    body: revision（乐观锁）。副作用：status=draft、revision+1，project.status=draft。
+    409：当前不是已确认状态或版本冲突"""
     outline = _outline_or_404(project)
     if outline.status != "confirmed":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="大纲尚未确认")
@@ -198,6 +226,7 @@ async def unconfirm_outline(
 
 
 def _page_from_dict(data: dict):
+    """把 JSONB 里的一页大纲反序列化为 OutlinePage 领域对象"""
     from app.domain.outline import OutlinePage
 
     return OutlinePage.model_validate(data)
@@ -208,6 +237,11 @@ async def stream_outline_events(
     request: Request,
     project: OwnedProject,
 ) -> StreamingResponse:
+    """SSE 实时推送大纲生成进度（需 Bearer token，EventSource 无法带头故用 fetch）。
+
+    首帧为当前快照：已生成完成的大纲直接给 progress=100；
+    后续帧由 Worker 通过 Redis pub/sub 发布（progress/completed/failed）。
+    断线重连时先从快照恢复，不会丢失已完成进度"""
     outline = _outline_or_404(project)
     settled = outline.status in {"draft", "confirmed"}
     return event_stream_response(

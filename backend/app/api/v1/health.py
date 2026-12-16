@@ -22,6 +22,7 @@ class HealthResponse(BaseModel):
 
 
 async def _probe_database() -> ComponentState:
+    """执行一次 SELECT 1 探测 PostgreSQL 是否可用，异常时返回 down。"""
     try:
         async with async_session_factory() as session:
             await session.execute(text("SELECT 1"))
@@ -31,6 +32,7 @@ async def _probe_database() -> ComponentState:
 
 
 async def _probe_redis() -> ComponentState:
+    """执行 PING 探测 Redis 是否可用，异常时返回 down。"""
     try:
         return "ok" if await get_redis().ping() else "down"
     except Exception:
@@ -41,6 +43,11 @@ async def _probe_redis() -> ComponentState:
 async def health() -> HealthResponse:
     # 依赖不可达时接口本身仍算成功，由字段区分，
     # 否则前端无法区分"服务挂了"和"服务在但数据库没起"。
+    """服务端健康检查。
+
+    分别探测 PostgreSQL（SELECT 1）与 Redis（PING），返回各组件状态。
+    依赖不可达时接口本身仍返回 200，用字段 ok/down 区分，
+    这样前端能分辨“服务挂了”和“服务在但依赖没起”。无需鉴权，不写库"""
     return HealthResponse(
         status="ok",
         database=await _probe_database(),

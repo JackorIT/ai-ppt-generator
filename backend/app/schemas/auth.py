@@ -20,6 +20,7 @@ class UserPublic(BaseModel):
     id: UUID
     email: EmailStr
     created_at: datetime
+    is_admin: bool = False
 
 
 class TokenResponse(BaseModel):

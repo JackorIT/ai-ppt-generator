@@ -14,6 +14,7 @@ from app.render.verify import verify_pptx
 from app.schemas.deck import DeckPublic
 from app.services.deck import load_slides, to_deck_public
 from app.services.quality import build_quality_report, project_to_content_deck
+from app.services.usage import record_event
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,9 @@ async def export_deck(project: OwnedProject, session: SessionDep) -> StreamingRe
                 "issues": [issue.model_dump(mode="json") for issue in verified.issues],
             },
         )
+
+    await record_event(session, "export", user_id=project.user_id)
+    await session.commit()
 
     filename = quote(f"{project.title}.pptx")
     return StreamingResponse(

@@ -1,4 +1,4 @@
-import { LogOut, Plus } from 'lucide-react'
+import { BarChart3, LogOut, Plus } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { BrandMark } from '@/components/BrandMark'
@@ -78,6 +78,17 @@ function UserMenu() {
           <p className="truncate border-b border-line px-4 py-3 text-xs text-ink-muted">
             {user?.email}
           </p>
+          {user?.is_admin && (
+            <Link
+              to="/admin/usage"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center gap-2 px-4 py-3 text-sm text-ink-soft transition-colors hover:bg-surface-soft hover:text-ink"
+            >
+              <BarChart3 className="size-4" />
+              访问统计
+            </Link>
+          )}
           <button
             type="button"
             role="menuitem"

@@ -2,6 +2,8 @@ import { useEffect } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router'
 import { AppShell } from '@/components/AppShell'
 import { useAuthStore } from '@/features/auth/store'
+import { reportVisitOnce } from '@/features/stats/visitor'
+import AdminStatsPage from '@/pages/AdminStatsPage'
 import AuthPage from '@/pages/AuthPage'
 import CreatePage from '@/pages/CreatePage'
 import ProjectDetailPage from '@/pages/ProjectDetailPage'
@@ -13,6 +15,7 @@ export default function App() {
 
   useEffect(() => {
     void restore()
+    reportVisitOnce()
   }, [restore])
 
   return (
@@ -31,6 +34,7 @@ export default function App() {
         >
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/create" element={<CreatePage />} />
+          <Route path="/admin/usage" element={<AdminStatsPage />} />
         </Route>
 
         {/* 大纲与编辑工作台自带全屏 chrome，不进工作区外壳 */}

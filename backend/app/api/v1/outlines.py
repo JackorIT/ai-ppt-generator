@@ -22,6 +22,7 @@ from app.schemas.outline import (
 )
 from app.services.outline_inputs import migrate_outline_signature, outline_input_matches
 from app.services.outline_progress import outline_events, publish_outline_event
+from app.services.usage import record_event
 
 router = APIRouter(prefix="/projects/{project_id}/outline", tags=["outline"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -96,6 +97,7 @@ async def generate_outline(
     outline.status = "generating"
     outline.error = None
     outline.job_id = job_id
+    await record_event(session, "outline_generate", user_id=project.user_id)
     await session.commit()
 
     try:

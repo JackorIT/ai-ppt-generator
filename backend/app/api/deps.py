@@ -50,3 +50,15 @@ async def get_current_user(
     if user is None:
         raise _unauthorized()
     return user
+
+
+async def get_admin_user(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """统计后台等管理接口专用依赖：普通已登录用户返回 403。"""
+    if not current_user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="需要管理员权限",
+        )
+    return current_user

@@ -271,6 +271,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats/visit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Visit
+         * @description 匿名访问心跳：前端每个浏览器标签页首次打开时上报一次，不记录 IP。
+         */
+        post: operations["record_visit_api_v1_stats_visit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stats/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Usage Summary
+         * @description 管理员页数据：累计访问、独立访客、注册/活跃用户、生成/导出次数与每日趋势。
+         */
+        get: operations["usage_summary_api_v1_stats_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/outline": {
         parameters: {
             query?: never;
@@ -1246,6 +1286,26 @@ export interface components {
              */
             inset_pt: number;
         };
+        /** DailyUsage */
+        DailyUsage: {
+            /** Date */
+            date: string;
+            /**
+             * Visits
+             * @default 0
+             */
+            visits: number;
+            /**
+             * Generations
+             * @default 0
+             */
+            generations: number;
+            /**
+             * Exports
+             * @default 0
+             */
+            exports: number;
+        };
         /**
          * Deck
          * @description PPT 的统一内容模型。
@@ -2090,6 +2150,18 @@ export interface components {
             /** Content Density */
             content_density?: ("concise" | "medium" | "detailed") | null;
         };
+        /** RecentUsage */
+        RecentUsage: {
+            /** Type */
+            type: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** User Email */
+            user_email?: string | null;
+        };
         /**
          * Rect
          * @description 归一化矩形，取值 0–1，相对基准画布。
@@ -2539,6 +2611,29 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** UsageSummary */
+        UsageSummary: {
+            /** Days */
+            days: number;
+            /** Total Visits */
+            total_visits: number;
+            /** Unique Visitors */
+            unique_visitors: number;
+            /** Registered Users */
+            registered_users: number;
+            /** Active Users */
+            active_users: number;
+            /** Outline Generations */
+            outline_generations: number;
+            /** Deck Generations */
+            deck_generations: number;
+            /** Exports */
+            exports: number;
+            /** Daily */
+            daily: components["schemas"]["DailyUsage"][];
+            /** Recent */
+            recent: components["schemas"]["RecentUsage"][];
+        };
         /** UserPublic */
         UserPublic: {
             /**
@@ -2556,6 +2651,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Is Admin
+             * @default false
+             */
+            is_admin: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -2569,6 +2669,19 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VisitAccepted */
+        VisitAccepted: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+        };
+        /** VisitRequest */
+        VisitRequest: {
+            /** Visitor Id */
+            visitor_id: string;
         };
         /**
          * Watermark
@@ -3136,6 +3249,70 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_visit_api_v1_stats_visit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    usage_summary_api_v1_stats_summary_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummary"];
+                };
             };
             /** @description Validation Error */
             422: {

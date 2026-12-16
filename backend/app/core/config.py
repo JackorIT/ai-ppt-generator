@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     # 本项目不做 refresh token，access token 默认 7 天
     jwt_expire_minutes: int = 60 * 24 * 7
 
+    # 默认管理员：首次启动时幂等创建；生产环境可通过环境变量覆盖
+    admin_email: str = "admin@aippt.com"
+    admin_password: str = "sosoq1q1qq"
+
     # AI 生图与图库各自独立配置：两者是互相降级的关系，
     # 只配一个也要能正常工作，因此不共用 LLM 的凭证。
     # openai = OpenAI 兼容 /images/generations；bailian = 百炼 DashScope 原生接口

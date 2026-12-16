@@ -20,6 +20,7 @@ from app.services.deck import (
     reset_slide_for_regeneration,
     sync_slides,
 )
+from app.services.usage import record_event
 
 _PREFIX = "/projects/{project_id}/deck"
 router = APIRouter(prefix=_PREFIX, tags=["deck"])
@@ -91,6 +92,7 @@ async def generate_deck(
     pending_ids = [slide.id for slide in pending]
     previous_status = project.status
     project.status = "generating"
+    await record_event(session, "deck_generate", user_id=project.user_id)
     await session.commit()
 
     job_id = await _enqueue(
